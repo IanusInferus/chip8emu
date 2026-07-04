@@ -1,0 +1,13 @@
+[package]
+name = "chip8emu"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { version = "1.0", features = ["backtrace"] }
+wgpu = "29"
+winit = "0.29"
+imgui = "0.12"
+imgui-wgpu = "0.28"
+imgui-winit-support = "0.12"
+pollster = "0.3"
