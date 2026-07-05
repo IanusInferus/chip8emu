@@ -6,6 +6,7 @@ pub struct Chip8Machine {
     pub pc: u16,
     pub sp: u16,
     pub gram: [u8; Self::SCREEN_WIDTH * Self::SCREEN_HEIGHT / 8],
+    pub keys: [bool; 16],
     pub remaining_dt: f64,
     pub scan_index: usize,
 }
@@ -22,6 +23,7 @@ impl Chip8Machine {
             pc: 0x200,
             sp: 0,
             gram: [0; Self::SCREEN_WIDTH * Self::SCREEN_HEIGHT / 8],
+            keys: [false; 16],
             remaining_dt: 0.0,
             scan_index: 0,
         })
