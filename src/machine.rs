@@ -2,10 +2,15 @@ use anyhow::Result;
 
 pub struct Chip8Machine {
     pub ram: [u8; 4096],
+
     pub registers: [u8; 16],
     pub register_I: u16,
     pub pc: u16,
     pub sp: u16,
+    pub dt: u8, // delay timer
+    pub st: u8, // sound timer
+    pub need_key_in_Vx: Option<usize>,
+
     pub gram: [u8; Self::SCREEN_WIDTH * Self::SCREEN_HEIGHT / 8],
     pub keys: [bool; 16],
     pub remaining_dt: f64,
@@ -29,6 +34,9 @@ impl Chip8Machine {
             register_I: 0,
             pc: 0x200,
             sp: 0,
+            dt: 0,
+            st: 0,
+            need_key_in_Vx: None,
             gram: [0; Self::SCREEN_WIDTH * Self::SCREEN_HEIGHT / 8],
             keys: [false; 16],
             remaining_dt: 0.0,
@@ -48,6 +56,17 @@ impl Chip8Machine {
     }
 
     fn run_cycle(&mut self) -> Result<()> {
+        if let Some(x) = self.need_key_in_Vx {
+            for key in 0..16 {
+                if self.keys[key] {
+                    self.registers[x] = key as u8;
+                    self.need_key_in_Vx = None;
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        
         let opcode = (self.ram[self.pc as usize] as u16) << 8 | self.ram[self.pc as usize + 1] as u16;
         match opcode & 0xF000 {
             0x0000 => match opcode & 0x00FF {
@@ -87,16 +106,136 @@ impl Chip8Machine {
                 self.pc = addr;
                 return Ok(());
             },
+            0x3000 => {
+                // SE Vx, byte
+                let x = ((opcode & 0x0F00) >> 8) as usize;
+                let byte = (opcode & 0x00FF) as u8;
+                if self.registers[x] == byte {
+                    self.pc += 2;
+                }
+            },
+            0x4000 => {
+                // SNE Vx, byte
+                let x = ((opcode & 0x0F00) >> 8) as usize;
+                let byte = (opcode & 0x00FF) as u8;
+                if self.registers[x] != byte {
+                    self.pc += 2;
+                }
+            },
+            0x5000 => {
+                match opcode & 0x000F {
+                    0x0 => {
+                        // SE Vx, Vy
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        let y = ((opcode & 0x00F0) >> 4) as usize;
+                        if self.registers[x] == self.registers[y] {
+                            self.pc += 2;
+                        }
+                    },
+                    _ => {
+                        anyhow::bail!("Unknown opcode: {:04X}", opcode);
+                    }
+                }
+            },
             0x6000 => {
                 // LD Vx, byte
                 let x = ((opcode & 0x0F00) >> 8) as usize;
                 let byte = (opcode & 0x00FF) as u8;
                 self.registers[x] = byte;
             },
+            0x7000 => {
+                // ADD Vx, byte
+                let x = ((opcode & 0x0F00) >> 8) as usize;
+                let byte = (opcode & 0x00FF) as u8;
+                self.registers[x] = self.registers[x].wrapping_add(byte);
+            },
+            0x8000 => {
+                let x = ((opcode & 0x0F00) >> 8) as usize;
+                let y = ((opcode & 0x00F0) >> 4) as usize;
+                match opcode & 0x000F {
+                    0x0 => {
+                        // LD Vx, Vy
+                        self.registers[x] = self.registers[y];
+                    },
+                    0x1 => {
+                        // OR Vx, Vy
+                        self.registers[x] |= self.registers[y];
+                    },
+                    0x2 => {
+                        // AND Vx, Vy
+                        self.registers[x] &= self.registers[y];
+                    },
+                    0x3 => {
+                        // XOR Vx, Vy
+                        self.registers[x] ^= self.registers[y];
+                    },
+                    0x4 => {
+                        // ADD Vx, Vy
+                        let (result, carry) = self.registers[x].overflowing_add(self.registers[y]);
+                        self.registers[x] = result;
+                        self.registers[0xF] = if carry { 1 } else { 0 };
+                    },
+                    0x5 => {
+                        // SUB Vx, Vy
+                        let (result, borrow) = self.registers[x].overflowing_sub(self.registers[y]);
+                        self.registers[x] = result;
+                        self.registers[0xF] = if borrow { 0 } else { 1 };
+                    },
+                    0x6 => {
+                        // SHR Vx {, Vy}
+                        let least = self.registers[x] & 1;
+                        self.registers[x] >>= 1;
+                        self.registers[0xF] = least;
+                    },
+                    0x7 => {
+                        // SUBN Vx, Vy
+                        let (result, borrow) = self.registers[y].overflowing_sub(self.registers[x]);
+                        self.registers[x] = result;
+                        self.registers[0xF] = if borrow { 0 } else { 1 };
+                    },
+                    0xE => {
+                        // SHL Vx {, Vy}
+                        let least = (self.registers[x] >> 7) & 1;
+                        self.registers[x] <<= 1;
+                        self.registers[0xF] = least;
+                    },
+                    _ => {
+                        anyhow::bail!("Unknown opcode: {:04X}", opcode);
+                    }
+                }
+            },
+            0x9000 => {
+                match opcode & 0x000F {
+                    0x0 => {
+                        // SNE Vx, Vy
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        let y = ((opcode & 0x00F0) >> 4) as usize;
+                        if self.registers[x] != self.registers[y] {
+                            self.pc += 2;
+                        }
+                    },
+                    _ => {
+                        anyhow::bail!("Unknown opcode: {:04X}", opcode);
+                    }
+                }
+            },
             0xA000 => {
                 // LD I, addr
                 let addr = opcode & 0x0FFF;
                 self.register_I = addr;
+            },
+            0xB000 => {
+                // JP V0, addr
+                let addr = opcode & 0x0FFF;
+                self.pc = addr + self.registers[0] as u16;
+                return Ok(());
+            },
+            0xC000 => {
+                // RND Vx, byte
+                let x = ((opcode & 0x0F00) >> 8) as usize;
+                let byte = (opcode & 0x00FF) as u8;
+                let random_byte: u8 = rand::random();
+                self.registers[x] = random_byte & byte;
             },
             0xD000 => {
                 // DRW Vx, Vy, nibble
@@ -104,6 +243,92 @@ impl Chip8Machine {
                 let y = ((opcode & 0x00F0) >> 4) as usize;
                 let n = (opcode & 0x000F) as usize;
                 self.draw_sprite(x, y, n)?;
+            },
+            0xE000 => {
+                match opcode & 0x00FF {
+                    0x9E => {
+                        // SKP Vx
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        let key = self.registers[x] as usize;
+                        if key < 16 && self.keys[key] {
+                            self.pc += 2;
+                        }
+                    },
+                    0xA1 => {
+                        // SKNP Vx
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        let key = self.registers[x] as usize;
+                        if !(key < 16 && self.keys[key]) {
+                            self.pc += 2;
+                        }
+                    },
+                    _ => {
+                        anyhow::bail!("Unknown opcode: {:04X}", opcode);
+                    }
+                }
+            },
+            0xF000 => {
+                match opcode & 0x00FF {
+                    0x07 => {
+                        // LD Vx, DT
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        self.registers[x] = self.dt;
+                    },
+                    0x0A => {
+                        // LD Vx, K
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        self.need_key_in_Vx = Some(x);
+                    },
+                    0x15 => {
+                        // LD DT, Vx
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        self.dt = self.registers[x];
+                    },
+                    0x18 => {
+                        // LD ST, Vx
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        self.st = self.registers[x];
+                    },
+                    0x1E => {
+                        // ADD I, Vx
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        self.register_I = self.register_I.wrapping_add(self.registers[x] as u16);
+                    },
+                    0x29 => {
+                        // LD F, Vx
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        let digit = self.registers[x] as u16;
+                        if digit > 0xF {
+                            anyhow::bail!("Invalid digit for LD F, Vx: {}", digit);
+                        }
+                        anyhow::bail!("Digit sprites not implemented yet.");
+                    },
+                    0x33 => {
+                        // LD B, Vx
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        let value = self.registers[x];
+                        self.ram[self.register_I as usize] = value / 100;
+                        self.ram[self.register_I as usize + 1] = (value / 10) % 10;
+                        self.ram[self.register_I as usize + 2] = value % 10;
+                    },
+                    0x55 => {
+                        // LD [I], Vx
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        for i in 0..=x {
+                            self.ram[(self.register_I as usize + i) % self.ram.len()] = self.registers[i];
+                        }
+                    },
+                    0x65 => {
+                        // LD Vx, [I]
+                        let x = ((opcode & 0x0F00) >> 8) as usize;
+                        for i in 0..=x {
+                            self.registers[i] = self.ram[(self.register_I as usize + i) % self.ram.len()];
+                        }
+                    },
+                    _ => {
+                        anyhow::bail!("Unknown opcode: {:04X}", opcode);
+                    }
+                }
             },
             _ => {
                 anyhow::bail!("Unknown opcode: {:04X}", opcode);
