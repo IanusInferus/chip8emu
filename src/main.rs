@@ -28,7 +28,6 @@ fn run() -> Result<()> {
     let rom_path = &args[1];
     let rom_bytes = std::fs::read(rom_path)?;
     let mut machine = Chip8Machine::new(&rom_bytes)?;
-    let mut ui = Ui::new();
     
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -40,7 +39,7 @@ fn run() -> Result<()> {
     eframe::run_native(
         "CHIP-8 Emulator",
         options,
-        Box::new(|_cc| Ok(Box::new(ui))),
+        Box::new(|cc| Ok(Box::new(Ui::new(cc, machine)))),
     );
 
     Ok(())
