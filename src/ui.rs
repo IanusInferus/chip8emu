@@ -21,11 +21,9 @@ impl eframe::App for Ui {
         ctx.set_visuals(visuals);
     
         let delta_time = ctx.input(|i| i.stable_dt);
-        self.machine.run_frame(delta_time as f64);
+        self.machine.run_frame(delta_time as f64).unwrap();
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.label("Hello World!");
-
             let painter = ui.painter();
 
             let screenwidth = ctx.available_rect().width();
