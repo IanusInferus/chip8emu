@@ -8,8 +8,12 @@ pub struct Chip8Machine {
     pub pc: u16,
     pub sp: u16,
     pub dt: u8, // delay timer
+    pub dt_seconds: f64, // delay timer in double
     pub st: u8, // sound timer
-    pub need_key_in_Vx: Option<usize>,
+    pub st_seconds: f64, // sound timer in double
+    pub need_new_key_in_Vx: Option<usize>,
+    pub new_key_pressed: bool,
+    pub new_key_released: bool,
 
     pub gram: [u8; Self::SCREEN_WIDTH * Self::SCREEN_HEIGHT / 8],
     pub keys: [bool; 16],
@@ -19,7 +23,8 @@ pub struct Chip8Machine {
 impl Chip8Machine {
     pub const SCREEN_WIDTH: usize = 64;
     pub const SCREEN_HEIGHT: usize = 32;
-    pub const CYCLES_PER_SECOND: usize = 500;
+    pub const CYCLES_PER_SECOND: usize = 700;
+    pub const TIMER_STEP_PER_SECOND: usize = 60;
     const STACK_START: usize = 0xEA0;
 
     pub fn new(rom_bytes: &[u8]) -> Result<Self> {
@@ -35,8 +40,12 @@ impl Chip8Machine {
             pc: 0x200,
             sp: 0,
             dt: 0,
+            dt_seconds: 0.0,
             st: 0,
-            need_key_in_Vx: None,
+            st_seconds: 0.0,
+            need_new_key_in_Vx: None,
+            new_key_pressed: false,
+            new_key_released: false,
             gram: [0; Self::SCREEN_WIDTH * Self::SCREEN_HEIGHT / 8],
             keys: [false; 16],
             remaining_dt: 0.0,
@@ -56,12 +65,23 @@ impl Chip8Machine {
     }
 
     fn run_cycle(&mut self) -> Result<()> {
-        if let Some(x) = self.need_key_in_Vx {
-            for key in 0..16 {
-                if self.keys[key] {
-                    self.registers[x] = key as u8;
-                    self.need_key_in_Vx = None;
-                    break;
+        self.dt_seconds = (self.dt_seconds - 1.0 / Self::CYCLES_PER_SECOND as f64).max(0.0);
+        self.st_seconds = (self.st_seconds - 1.0 / Self::CYCLES_PER_SECOND as f64).max(0.0);
+        self.dt = (self.dt_seconds * Self::TIMER_STEP_PER_SECOND as f64).ceil() as u8;
+        self.st = (self.st_seconds * Self::TIMER_STEP_PER_SECOND as f64).ceil() as u8;
+        
+        if let Some(x) = self.need_new_key_in_Vx {
+            if self.new_key_released {
+                for key in 0..16 {
+                    if self.keys[key] {
+                        self.registers[x] = key as u8;
+                        self.keys[key] = false;
+                        self.need_new_key_in_Vx = None;
+                        self.new_key_pressed = false;
+                        self.new_key_released = false;
+                        self.pc += 2;
+                        break;
+                    }
                 }
             }
             return Ok(());
@@ -258,7 +278,9 @@ impl Chip8Machine {
                         // SKNP Vx
                         let x = ((opcode & 0x0F00) >> 8) as usize;
                         let key = self.registers[x] as usize;
-                        if !(key < 16 && self.keys[key]) {
+                        if key < 16 && self.keys[key] {
+                            std::hint::black_box(());
+                        } else {
                             self.pc += 2;
                         }
                     },
@@ -277,17 +299,20 @@ impl Chip8Machine {
                     0x0A => {
                         // LD Vx, K
                         let x = ((opcode & 0x0F00) >> 8) as usize;
-                        self.need_key_in_Vx = Some(x);
+                        self.need_new_key_in_Vx = Some(x);
+                        return Ok(());
                     },
                     0x15 => {
                         // LD DT, Vx
                         let x = ((opcode & 0x0F00) >> 8) as usize;
                         self.dt = self.registers[x];
+                        self.dt_seconds = (self.dt as f64) / (Self::TIMER_STEP_PER_SECOND as f64);
                     },
                     0x18 => {
                         // LD ST, Vx
                         let x = ((opcode & 0x0F00) >> 8) as usize;
                         self.st = self.registers[x];
+                        self.st_seconds = (self.st as f64) / (Self::TIMER_STEP_PER_SECOND as f64);
                     },
                     0x1E => {
                         // ADD I, Vx

@@ -3,12 +3,16 @@ pub struct Ui {
     machine: Chip8Machine,
     physical_keys: [bool; 16],
     ui_keys: [bool; 16],
+    physical_key_timers: [f32; 16],
+    ui_key_timers: [f32; 16],
 }
 
 impl Ui {
+    const KEY_LATCH_TIME: f32 = 0.3;
+
     pub fn new(cc: &eframe::CreationContext, machine: Chip8Machine) -> Self {
         let _ = cc;
-        Ui { machine, physical_keys: [false; 16], ui_keys: [false; 16] }
+        Ui { machine, physical_keys: [false; 16], ui_keys: [false; 16], physical_key_timers: [0.0; 16], ui_key_timers: [0.0; 16] }
     }
 }
 
@@ -57,10 +61,10 @@ impl eframe::App for Ui {
             }
 
             let key_map = [
-                ("1", 0x1), ("2", 0x2), ("3", 0x3), ("C", 0xC),
-                ("4", 0x4), ("5", 0x5), ("6", 0x6), ("D", 0xD),
-                ("7", 0x7), ("8", 0x8), ("9", 0x9), ("E", 0xE),
-                ("A", 0xA), ("0", 0x0), ("B", 0xB), ("F", 0xF),
+                (0x1, "1"), (0x2, "2"), (0x3, "3"), (0xC, "C"),
+                (0x4, "4"), (0x5, "5"), (0x6, "6"), (0xD, "D"),
+                (0x7, "7"), (0x8, "8"), (0x9, "9"), (0xE, "E"),
+                (0xA, "A"), (0x0, "0"), (0xB, "B"), (0xF, "F"),
             ];
 
             let key_scale =  scale * 6;
@@ -68,7 +72,7 @@ impl eframe::App for Ui {
             let key_size = key_scale + key_padding;
             let key_left_top = left_top + egui::vec2((scale as f32 * Chip8Machine::SCREEN_WIDTH as f32 - 4.0 * key_size as f32) * 0.5, scale as f32 * Chip8Machine::SCREEN_HEIGHT as f32 + padding);
 
-            for (i, &(key_label, key_code)) in key_map.iter().enumerate() {
+            for (i, &(key_code, key_label)) in key_map.iter().enumerate() {
                 let fixed_rect = egui::Rect::from_min_size(
                     key_left_top + egui::vec2((key_size * (i % 4)) as f32, (key_size * (i / 4)) as f32), 
                     egui::vec2(key_size as f32, key_size as f32)
@@ -76,40 +80,72 @@ impl eframe::App for Ui {
 
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(fixed_rect), |ui| {
                     ui.horizontal_centered(|ui| {
-                        let mut btn = egui::Button::new(key_label.to_string()).min_size(egui::vec2(key_scale as f32, key_scale as f32));
+                        let mut btn: egui::Button<'_> = egui::Button::new(key_label.to_string()).min_size(egui::vec2(key_scale as f32, key_scale as f32));
+                        btn = btn.sense(egui::Sense::click_and_drag());
                         if self.physical_keys[key_code] {
                             btn = btn.selected(true);
-                        }
-                        if ui.add(btn).clicked() {
-                            self.ui_keys[key_code] = true;
+                            ui.add(btn);
                         } else {
-                            self.ui_keys[key_code] = false;
+                            let response = ui.add(btn);
+                            if response.is_pointer_button_down_on() {
+                                if !self.ui_keys[key_code] {
+                                    if self.machine.need_new_key_in_Vx.is_some() {
+                                        self.machine.new_key_pressed = true;
+                                        self.machine.new_key_released = false;
+                                    }
+                                }
+                                self.ui_keys[key_code] = true;
+                                self.ui_key_timers[key_code] = Self::KEY_LATCH_TIME;
+                                self.machine.keys[key_code] = self.physical_keys[key_code] || self.ui_keys[key_code];
+                            } else if self.ui_key_timers[key_code] > 0.0 {
+                                self.ui_key_timers[key_code] = (self.ui_key_timers[key_code] - delta_time).max(0.0);
+                            } else {
+                                if self.ui_keys[key_code] {
+                                    if self.machine.new_key_pressed {
+                                        self.machine.new_key_released = true;
+                                        return;
+                                    }
+                                }
+                                self.ui_keys[key_code] = false;
+                                self.machine.keys[key_code] = self.physical_keys[key_code] || self.ui_keys[key_code];
+                            }
                         }
-                        self.machine.keys[key_code] = self.physical_keys[key_code] || self.ui_keys[key_code];
                     });
                 });
             }
         });
 
         ctx.input(|i| {
-            self.physical_keys[0x0] = i.key_down(egui::Key::X);
-            self.physical_keys[0x1] = i.key_down(egui::Key::Num1);
-            self.physical_keys[0x2] = i.key_down(egui::Key::Num2);
-            self.physical_keys[0x3] = i.key_down(egui::Key::Num3);
-            self.physical_keys[0x4] = i.key_down(egui::Key::Q);
-            self.physical_keys[0x5] = i.key_down(egui::Key::W);
-            self.physical_keys[0x6] = i.key_down(egui::Key::E);
-            self.physical_keys[0x7] = i.key_down(egui::Key::A);
-            self.physical_keys[0x8] = i.key_down(egui::Key::S);
-            self.physical_keys[0x9] = i.key_down(egui::Key::D);
-            self.physical_keys[0xA] = i.key_down(egui::Key::Z);
-            self.physical_keys[0xB] = i.key_down(egui::Key::C);
-            self.physical_keys[0xC] = i.key_down(egui::Key::Num4);
-            self.physical_keys[0xD] = i.key_down(egui::Key::R);
-            self.physical_keys[0xE] = i.key_down(egui::Key::F);
-            self.physical_keys[0xF] = i.key_down(egui::Key::V);
-            for i in 0..16 {
-                self.machine.keys[i] = self.physical_keys[i] || self.ui_keys[i];
+            let key_map:[(usize, egui::Key); 16] = [
+                (0x0, egui::Key::X), (0x1, egui::Key::Num1), (0x2, egui::Key::Num2), (0x3, egui::Key::Num3),
+                (0x4, egui::Key::Q), (0x5, egui::Key::W), (0x6, egui::Key::E), (0x7, egui::Key::A),
+                (0x8, egui::Key::S), (0x9, egui::Key::D), (0xA, egui::Key::Z), (0xB, egui::Key::C),
+                (0xC, egui::Key::Num4), (0xD, egui::Key::R), (0xE, egui::Key::F), (0xF, egui::Key::V),
+            ];
+
+            for &(key_code, key) in key_map.iter() {
+                if i.key_down(key) {
+                    if !self.physical_keys[key_code] {
+                        if self.machine.need_new_key_in_Vx.is_some() {
+                            self.machine.new_key_pressed = true;
+                            self.machine.new_key_released = false;
+                        }
+                    }
+                    self.physical_keys[key_code] = true;
+                    self.physical_key_timers[key_code] = Self::KEY_LATCH_TIME;
+                    self.machine.keys[key_code] = self.physical_keys[key_code] || self.ui_keys[key_code];
+                } else if self.physical_key_timers[key_code] > 0.0 {
+                    self.physical_key_timers[key_code] = (self.physical_key_timers[key_code] - delta_time).max(0.0);
+                } else {
+                    if self.physical_keys[key_code] {
+                        if self.machine.new_key_pressed {
+                            self.machine.new_key_released = true;
+                            return;
+                        }
+                    }
+                    self.physical_keys[key_code] = false;
+                    self.machine.keys[key_code] = self.physical_keys[key_code] || self.ui_keys[key_code];
+                }
             }
         });
 
