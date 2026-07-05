@@ -1,5 +1,6 @@
 use anyhow::{bail, Result};
 
+mod buzzer;
 mod machine;
 mod ui;
 

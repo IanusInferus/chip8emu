@@ -1,5 +1,7 @@
 use anyhow::Result;
 
+use crate::buzzer::Buzzer;
+
 pub struct Chip8Machine {
     pub ram: [u8; 4096],
 
@@ -18,6 +20,8 @@ pub struct Chip8Machine {
     pub gram: [u8; Self::SCREEN_WIDTH * Self::SCREEN_HEIGHT / 8],
     pub keys: [bool; 16],
     pub remaining_dt: f64,
+
+    pub buzzer: Buzzer,
 }
 
 impl Chip8Machine {
@@ -49,6 +53,7 @@ impl Chip8Machine {
             gram: [0; Self::SCREEN_WIDTH * Self::SCREEN_HEIGHT / 8],
             keys: [false; 16],
             remaining_dt: 0.0,
+            buzzer: Buzzer::new(),
         })
     }
     pub fn run_frame(&mut self, dt: f64) -> Result<()> {
@@ -70,6 +75,10 @@ impl Chip8Machine {
         self.dt = (self.dt_seconds * Self::TIMER_STEP_PER_SECOND as f64).ceil() as u8;
         self.st = (self.st_seconds * Self::TIMER_STEP_PER_SECOND as f64).ceil() as u8;
         
+        if self.st == 0 {
+            self.buzzer.set_playing(false);
+        }
+
         if let Some(x) = self.need_new_key_in_Vx {
             if self.new_key_released {
                 for key in 0..16 {
@@ -313,6 +322,9 @@ impl Chip8Machine {
                         let x = ((opcode & 0x0F00) >> 8) as usize;
                         self.st = self.registers[x];
                         self.st_seconds = (self.st as f64) / (Self::TIMER_STEP_PER_SECOND as f64);
+                        if self.st > 0 {
+                            self.buzzer.set_playing(true);
+                        }
                     },
                     0x1E => {
                         // ADD I, Vx
