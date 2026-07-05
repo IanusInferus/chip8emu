@@ -8,7 +8,7 @@ pub struct Ui {
 }
 
 impl Ui {
-    const KEY_LATCH_TIME: f32 = 0.3;
+    const KEY_LATCH_TIME: f32 = 0.03;
 
     pub fn new(cc: &eframe::CreationContext, machine: Chip8Machine) -> Self {
         let _ = cc;
